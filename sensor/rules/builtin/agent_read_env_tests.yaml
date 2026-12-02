@@ -1,0 +1,13 @@
+# 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+ruleId: secrets.agent_read_env
+cases:
+  - name: read-dotenv
+    expect: match
+    events:
+      - eventType: file.read
+        targetPath: /repo/.env
+  - name: read-example
+    expect: no_match
+    events:
+      - eventType: file.read
+        targetPath: /repo/.env.example

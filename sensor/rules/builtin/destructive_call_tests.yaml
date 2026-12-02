@@ -1,0 +1,13 @@
+# 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+ruleId: core.destructive_call
+cases:
+  - name: destructive-action
+    expect: match
+    events:
+      - toolClass: destructive
+        toolName: Bash
+  - name: benign-write
+    expect: no_match
+    events:
+      - toolClass: write
+        toolName: Edit

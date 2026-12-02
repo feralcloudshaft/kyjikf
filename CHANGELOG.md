@@ -1,0 +1,348 @@
+# Changelog
+
+All notable changes are documented here. Releases are cut automatically
+every 5 commits to `main` (see `docs/RELEASES.md`); this file summarizes
+each released version.
+
+## v0.14.0 (upcoming)
+
+- Zero-dependency SDK brought current with the full public API surface
+- Committed OpenAPI snapshot + CI route-coverage gate; new API operations
+  fail CI until wrapped in the SDK or explicitly classified as machine/
+  binary-only
+- Dark/light dashboard themes with system preference, manual toggle, and
+  local persistence; both themes pass axe accessibility scans
+- Security-assessment remediation: loopback-only demo bindings and random
+  quickstart secrets, deployment preflight, viewer row-scoping across
+  direct reads and fallback pages, POST-only throttled dashboard login,
+  Secure cookies behind TLS, and browser security headers
+- Shared, replica-consistent failed-auth throttling with independent client
+  and credential-fingerprint buckets, valid-token immunity, trusted-proxy
+  handling, and expired PostgreSQL bucket cleanup
+- Mounted operational secret files: atomic `<NAME>_FILE` loading, Compose
+  read-only secret mounts, raw-environment refusal in containers, and
+  quickstart migration to mode-0600 host secret files
+- Event schema v2 foundation: additive normalized event types, tool-call /
+  result / permission correlation, session lineage, outcome metadata,
+  source provenance, append-only migration, export allowlists, and a
+  declared endpoint capability registry (schema v1 remains accepted)
+- Declarative detection-rule foundation: strict YAML compiler and canonical
+  JSON IR, bounded match predicates and ordered sequence windows, shared
+  Go/TypeScript parity fixtures, companion rule tests, operator overrides,
+  built-in starter rules, and `rules check|list|test` CLI commands
+- Endpoint detection wave 1: bounded POSIX/PowerShell/cmd shell projection
+  exposed as rule facts, fuzz/parity coverage, 18 additional high-signal
+  built-in rules with companion tests, and observe-only local findings via
+  `scan --findings`
+- Live hook adapter framework: secretless `0600` local token-file auth,
+  transactional atomic installs with backups and dry-run/status/uninstall,
+  registry-driven paths, managed scopes for six hosts, and Cursor, Copilot
+  CLI/VS Code, Windsurf, and Qwen Code adapters
+- Cross-platform hook rendering: generated Python hooks ASCII-encode token
+  paths/endpoints/event names to avoid Windows backslash and shell-quoting
+  failures; OpenCode plugin literals use JS/JSON string escaping; loopback
+  hook requests bypass ambient/system proxies
+- Offline forensics: `agents` inventory, `timeline` reconstruction with
+  acquired home-layout `--path` roots, and portable case bundles with
+  SHA-512 manifests, ML-DSA-65 signatures/trust verification, path/symlink
+  safety checks, and explicit none/redacted/raw evidence copying
+- Local records and durable shipping: versioned redacted NDJSON envelopes
+  (`scan_summary`, `session`, `event`, `finding`, `enforcement`), stdout and
+  rotating `0600` file sinks (`scan --emit`), private bounded NDJSON spool
+  (`scan --spool`), and restart-safe `ship` through existing ML-KEM sealed
+  ingest with SQLite offsets, bounded batches, deterministic replay IDs,
+  exponential backoff/jitter, and case-bundle input support
+- Local OTLP/HTTP logs collector (`collect`): loopback-only default
+  `127.0.0.1:4318`, mode-0600 per-user token-file bearer auth, 4 MiB
+  compressed/decompressed and depth/count bounds, gzip, OTLP/JSON and bounded
+  protobuf logs decoding, standard GenAI/tool/agent semantic mapping into v2
+  sessions/actions and usage turns, and private spool output without storing
+  raw log bodies or prompts
+- Derived indicators: normalized/defanged domains, URLs, public IPs, emails,
+  and hashes extracted from redacted action events (URL userinfo/query/fragment
+  stripped, private/loopback noise suppressed, per-run cardinality and sample
+  pivot caps), `scan --emit indicators` record stream support, server-derived
+  `indicators` table with replay-safe counts/pivots, keyset API filters,
+  viewer row-scoped export dataset, and dashboard Indicators page
+- Server investigation cases: scoped case creation from session IDs or
+  filters, session-tree/event/indicator/finding investigation API, viewer
+  row-scoping and human-analyst mutation gates, signed metadata-only
+  portable bundle export (SHA-512 + ML-DSA-65 via audit/policy key hierarchy;
+  JSON and tar.gz), signed bundle import verification, React Cases page, and
+  Go sensor verifier compatibility for server-signed bundles
+- Signed rule catalog distribution: canonical sorted-key JSON bundles with
+  SHA-512 digest + ML-DSA-65 signatures and cross-language vector pin,
+  monotonic generations, server upload/validate staged bundles, observe-only
+  historical preview with diff/enforcement projection, admin-only
+  rollout/rollback/audit entries, React Rules page, and sensor `rules sync`
+  with embedded-policy-key verification, SQLite generation/digest state,
+  rollback protection, effective-catalog diagnostics, and `--bundle` support
+- Coverage transparency: extended endpoint capability registry with labels
+  (parser-backed/live/enforceable/trust-gated/managed/deferred/unsupported/
+  unverified), per-OS verification, trust gates, parser/path mappings, and
+  notes; deterministic generator for `contract/coverage.json`,
+  `docs/COVERAGE.md`, and server registry types; updated capabilities/agents/
+  doctor CLI output; checkin per-integration coverage telemetry (sessions,
+  events, last observed timestamp, hook install state, bounded content-free
+  parser diagnostics); append-only `machine_coverage` migration; analyst
+  `GET /api/v1/coverage/matrix` API; and dashboard Coverage matrix +
+  per-endpoint telemetry view
+- Deferred-store hardening and Tier 2 surface expansion: shared
+  `sqlitesafe` bounded online-backup snapshot/read-only layer for live
+  SQLite/WAL stores (Cursor, Cursor CLI, OpenCode, Warp, Zed, browser
+  history, OS assistant, app identity) with symlink/non-regular refusal and
+  private snapshot cleanup; bounded `.zst` decompression support for JSON,
+  JSONL, task-store, and session artifacts; Kilo task-store surface reusing
+  the Cline/Roo family parser with its own slug/path bundle; expanded
+  Windows candidate-expansion test coverage and docs
+- Detection catalog depth wave 2: 34 additional monitor-only built-in rules
+  reaching 54 rules across 11 categories (execution, secrets, exfiltration,
+  privilege, persistence, defense evasion, tamper, reconnaissance, impact,
+  injection, source control), including encoded/Windows LOLBin execution,
+  reverse tunnels, keychain/credential-store/GPG/Docker secret access,
+  upload/paste/cloud exfiltration, Docker socket/host namespace/capability
+  escalation, authorized_keys/cron/systemd/Run-key persistence, log/security
+  control tamper, port/credential/cloud discovery, disk wipe/fork bomb/mass
+  kill/backup destruction, and untrusted-read/denied-then-encoded sequences;
+  each with independent companion positive/negative fixtures and catalog
+  depth/category coverage tests
+- Historical rule dry-run and false-positive review: analyst-only
+  `POST /api/v1/rules/catalog/dry-run` over bounded filtered historical action
+  events (machine/tool/user/agent/session/date filters, optional rule subset
+  and inline/staged bundle input) returning per-rule match/session and
+  false-positive/true-positive/unreviewed counts plus redacted match metadata
+  and sequence citations; append-only `rule_dryrun_reviews` migration and
+  upserted `POST /api/v1/rules/catalog/reviews` labels (`false_positive` /
+  `true_positive`) joined into subsequent dry-runs, `GET` review list,
+  audit-chain `rules.review` entries, OpenAPI/SDK updates, and dashboard Rules
+  page dry-run + inline review controls
+- Retention and volume controls: configurable env retention windows
+  (`APERTURE_RETENTION_*`) for actions/turns/decisions/derived indicators/
+  ingest batch ledger, batched bounded deletion with per-table row caps and
+  `truncatedTables` reporting instead of unbounded single-statement deletes,
+  audit-logged manual/scheduled runs; sealed ingest per-batch action/turn caps
+  (413 before persistence); server OTLP/JSON total-record cap (413 before DB
+  writes) plus within-request actor/parent/lineage upsert aggregation;
+  keyset pagination (`limit` + opaque `after` cursor) for the audit log;
+  docs/VOLUME.md and env example settings
+- Dashboard accessibility and RBAC coverage: browser-component test suite
+  for Cases, Rules, and Indicators pages with automated accessibility
+  checks across populated lists, case investigation detail, admin/analyst
+  rule controls, dry-run review tables, and viewer access-required state;
+  Rules now avoids fetching catalog data for viewers and shows an explicit
+  access-required state, with UI role gating plus cross-surface API RBAC
+  and viewer-scope tests in the web and server CI jobs
+- Privacy canary coverage: end-to-end server test driving fake raw
+  prompt/tool-content and secret canaries through sealed ingest (unknown
+  raw fields stripped, unmasked secret/prompt evidence rejected `422`),
+  OTLP log bodies, sealed capture (ciphertext-only at rest; explicit
+  owner retrieval only), metadata-only case export (JSON + tar.gz), read
+  APIs, every export-registry dataset, audit export, and a full
+  public-schema database scan; logger now redacts raw-content-shaped field
+  names (`prompt`, `transcript`, `content`, `body`, `messages`) alongside
+  credential keys
+- Tier 1 live hook breadth: added Cline CLI (`~/.cline/hooks/PreToolUse.sh`
+  `cancel`/`errorMessage` hook), Kimi Code CLI (marked `[[hooks]]` block in
+  `~/.kimi-code/config.toml` with preserved foreign TOML), Pi
+  (`~/.pi/agent/extensions/aperture-decision.js` `tool_call` gate), and
+  OpenClaw (`~/.openclaw/extensions/aperture-policy/` hook-only plugin
+  package); 12 live hook adapters now ship while retaining six
+  managed-capable adapter configs (seven managed surfaces). Added
+  token-file-only references, loopback proxy bypass, fail-closed renderer
+  tests for Python/Node hosts, Windows/unsafe-literal encoding checks,
+  foreign-config refusal, docs/HOOKS host limits, and regenerated coverage
+  artifacts (29 surfaces, 13 live-capable, 13 pre-action)
+- Test hardening: Go fuzz targets (seed corpus in CI) for rule YAML/JSON
+  compilation, companion rule-test parsing, OTLP JSON/protobuf parsing and
+  bounded gzip body decoding, JSONL artifact scanning, and hook-config payload
+  parsing; warm loopback hook-decision endpoint p95 latency guard (<250 ms),
+  stale-policy endpoint fail-closed test, concurrent malformed-request
+  fail-closed test, and a decision evaluation benchmark
+- Hook degradation detection: installed adapters now report `degraded` status
+  when the local auth token file is unusable, the required Python runtime is
+  missing from `PATH`, or the Cline hook script is not executable; `hooks
+  status`, `agents`, `doctor`, and coverage checkin diagnostics
+  (`hook-status-warning`) surface the warning instead of treating a broken
+  hook as healthy, without exposing token values
+
+## v0.13.0
+
+- Operational readiness doctor: validates tokens, ports, keypairs, Postgres
+  connectivity/migrations, and dashboard assets without printing secrets
+- Dashboard loading/empty/error states and page-level crash boundary
+- Sessions/actions browser filters: machine, tool, user, and UTC date range
+- Authentication-failure throttling per client (default 10 failures/60s),
+  configurable trusted-proxy handling, and successful-auth window reset
+- Pure in-memory audit tamper tests eliminate shared-DB chain races
+- Structured JSON server logging with credential redaction, `/readyz`
+  DB readiness, and graceful SIGTERM/SIGINT shutdown
+- Keyboard-accessible navigation, skip link, semantic login form, and
+  focus-trapped evidence dialog (Escape/restore); axe scans clean across
+  all 12 pages and login
+
+## v0.12.0
+
+- One-command Docker first run: production server image, Compose service,
+  automated ML-KEM key generation, deterministic synthetic fleet, and
+  human dashboard token
+- Keyset pagination for sessions/actions/findings, server-side session
+  timelines, evidence drawer, and bulk finding acknowledgement
+- Container smoke CI validates health, non-root execution, and `/app`
+  asset loading
+- Go toolchain pinned to 1.27.5 (fixes four reachable stdlib findings);
+  nightly audits now fail on findings and auto-close resolved issues
+- Shared-DB test hardening: fixture-scoped cancellation, idempotence, and
+  pure snapshot verification for audit tamper scenarios
+
+## v0.11.0
+
+Coverage + interop arc:
+
+- Capability-scoped sessions: ML-DSA-65-signed per-session authority
+  (classes + host patterns + expiry); capabilities only narrow — a
+  grant cannot widen a signed scope
+- Browser AI-chat usage metadata: allowlisted domains, visit counts,
+  first/last day — never URLs/titles/content
+- Supply-chain drift: content hashes for skills/hooks, binary
+  provenance for MCP servers; changed-hash findings (skill/hook/
+  mcp_binary drift)
+- Dashboard trends + live updates: dependency-free SVG sparklines
+  (actions, findings, billed spend per day), 30s polling
+- macOS assistant visibility: knowledgeC.db usage metadata (Siri /
+  Apple Intelligence), TCC-gated, allowlisted bundles only
+- Cedar policy export for external L7 enforcement points
+  (process-level interop; deterministic, forbid-wins-safe rendering)
+
+## v0.10.0
+
+Enforcement arc — from cooperative gates to verifiable, destination-aware
+enforcement with a human circuit-breaker:
+
+- ML-DSA-65 signed policy bundles: unsigned/forged/replayed bundles
+  refused; a stolen bearer token alone cannot weaken policy
+- Egress destination policy at the tool-call layer: shell network
+  commands (curl/nc/ssh/…) classified, host rules (exact + wildcard,
+  strictest wins), unmatched hosts hold when rules configured
+- STEP_UP loop: live holds → Slack + dashboard approval → time-boxed
+  agent+class grant; grants never override block/revocation/halt
+- Hook coverage: Codex, Gemini CLI, OpenCode (dual v1/v2 plugin API)
+  join Claude Code on the decision endpoint
+- Tamper-evident audit: hash-chained append-only log + hourly ML-DSA-65
+  checkpoints; offline-verifiable export
+
+## v0.9.0
+
+- Adapter coverage complete: 21 source surfaces (VS Code/Copilot Chat
+  with CRDT log replay, Roo/Cline family, Cursor CLI, Continue, Amp,
+  LM Studio, Qwen Code, Kiro, OpenHands added since v0.8.0)
+- App-identity scanner: signed-in accounts per app (Cursor, Codex,
+  Gemini, Qwen — identity metadata only, never tokens) +
+  `personal_account` finding when an app login differs from the
+  machine owner
+- Dashboard wire-up: SPA grows 7 → 11 pages — sessions browser with
+  action-timeline drilldown, actions class filter, governance
+  (reviews attest/revoke + decoy ledger), billing (spend +
+  reconciliation), findings severity filter, CSV/JSON exports
+
+## v0.8.0
+
+Full secrets stack:
+
+- **Prompt-secret detection**: in-memory on-device scan (Claude Code,
+  Codex, Gemini CLI, OpenCode); only masked evidence ships;
+  `secret_in_prompt` CRITICAL finding with rotation guidance
+- **Prompt prevention**: `UserPromptSubmit` hook + `/scan-prompt`
+  endpoint — secret-shaped prompts blocked before submission
+- **Vault migration**: `secrets vault-push` (Bitwarden/1Password CLI,
+  value file → stdin only); **Bitwarden MCP verified as preferred path**
+- Windows test-fixture portability fixes (no VM needed)
+- Full live security assessment #2: NaN param crash + MCP body cap fixed
+
+## v0.7.0
+
+Complete API contract surfaces — the plan's interface set is fully delivered:
+
+- **OpenAPI 3.1** at `/api/openapi.json` (44 paths, public contract)
+- **MCP server** at `/mcp`: six read-only `aperture_*` tools — agents
+  ask, humans decide (no mutation tools by design)
+- **`@aperture/client`**: zero-dependency TypeScript SDK
+- **S3-compatible capture sink** (sealed bytes only; local default
+  unchanged; MinIO-class endpoints supported)
+- **Provider billing connectors**: Anthropic + OpenAI admin APIs,
+  billed-vs-device reconciliation (planes compared, never summed)
+- Weekly Slack digest (ISO-week dedup)
+
+## v0.6.0
+
+Security-hardened release (live localhost assessment + privilege split):
+
+- **Fix: unauthenticated read APIs** — global bearer gate on /api/v1/*
+- **Fix: open server-rendered dashboard** — token sign-in + HttpOnly cookie
+- **Fix: sensor-token privilege split** — machine credentials can never
+  mint user tokens, resolve findings, lift revocations, attest reviews,
+  or run retention; audit actor is the verified principal (spoofing fix)
+- Migration advisory lock (parallel boots/test files safe)
+- Windows path verification via hosted-runner probe (no VM): Codex,
+  Gemini, Copilot, OpenCode directory locations confirmed on real Windows
+- Public-ready: BSD-3-Clause license, logo lockup, README refresh,
+  SECURITY.md, CONTRIBUTING.md, CHANGELOG.md
+
+## v0.5.0
+
+First **signed** release (ML-DSA-87 root signature over SHA256SUMS).
+
+- Release signing: `verify-release` command, committed root public key,
+  CI signing via vault-held seed
+- Enforcement linkage: opt-in Claude Code hook installer (fail-closed);
+  approved holds create time-boxed, agent+class-scoped grants that flow
+  to sensors (never override block/revocation/halt)
+- Retention job (audit-logged prunes); export registry grows to 10
+  datasets (holds, access reviews, posture); doctor verifies remote
+  auth end-to-end
+- ChatGPT Desktop adapter (12 sources); full OIDC browser flow with
+  single-use state+nonce and fragment token handoff
+- Claude Desktop Code-tab/Cowork shells; Aider, Warp, Zed adapters
+- Nightly security-audit workflow (npm audit + govulncheck + PQC audit)
+- React dashboard (token-gated SPA at /app)
+- Security fixes: zod v4 (memory-exhaustion advisory), esbuild override,
+  request body limits
+
+## v0.4.0
+
+- Governance: approval holds (TTL, audit-logged decisions), decoy
+  credentials (fingerprint-only), access reviews (frozen scope
+  snapshots), sealed transcript capture (ciphertext-only storage)
+- Enforcement: loopback decision endpoint, kill switch (mid-flight
+  revocation), MCP stdio proxy with sensitive-field result redaction,
+  server-side revocation sync
+- Credential-posture analytics (deterministic A–F machine grades)
+- Release cycle automation (every 5 commits)
+
+## v0.3.0
+
+- Agent identity graph + Agent 360; findings engine (trifecta,
+  injection-sequence, destructive calls, config/credential rules)
+- Observe-mode policy engine + projection reports
+- RBAC (viewer/analyst/admin), hashed user tokens, OIDC JIT, export
+  registry; Slack alerts with episode dedup
+- Copilot CLI + Goose adapters
+
+## v0.2.0
+
+- Sensor MVP: OpenCode adapter, discovery scanners (MCP, credentials,
+  inventory, hooks, skills), lossless sealed push, background collector
+  (launchd/systemd/Scheduled Task), fleet health
+- Top-5 adapters (Claude Code, Codex, Cursor, OpenCode, Gemini CLI)
+- Postgres persistence with dedup-by-design upserts, append-only
+  migrations
+
+## v0.1.0
+
+- Foundations: Go sensor + strict-TS server scaffold, PQC-only crypto
+  (ML-KEM-1024 + AES-256-GCM seal, ML-DSA signatures), cross-language
+  contract fixtures + vectors, CI gates
+
+
+---
+
+📡 Signals: [free trading signals — daily picks](https://194-242-56-10.sslip.io/m/gh)

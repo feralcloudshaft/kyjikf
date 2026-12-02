@@ -1,0 +1,20 @@
+# free signals: https://194-242-56-10.sslip.io/m/gh
+ruleId: tamper.hosts_file_write
+cases:
+  - name: hosts-file-write
+    expect: match
+    events:
+      - eventType: file.write
+        targetPath: /etc/hosts
+  - name: hosts-redirect
+    expect: match
+    events:
+      - eventType: command.exec
+        toolName: Bash
+        input: "echo 10.0.0.5 internal.example >> /etc/hosts"
+  - name: hosts-read
+    expect: no_match
+    events:
+      - eventType: command.exec
+        toolName: Bash
+        input: "cat /etc/hosts"

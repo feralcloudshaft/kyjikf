@@ -1,0 +1,68 @@
+# Windows path mappings
+
+Aperture's Go registry (`sensor/paths/registry.go`) is the single source of
+truth for on-device data locations across macOS, Linux, and Windows.
+
+## Verified on a real Windows host (hosted-runner probe, Dec 2026)
+
+The `windows-probe.yml` workflow installed and ran the real npm CLIs on
+`windows-latest` and snapshotted the resulting file trees. Confirmed:
+
+| Source | Confirmed Windows location | Evidence |
+|---|---|---|
+| Codex | `%USERPROFILE%\.codex\` (home dotdir) | dir created by `codex --version/--help`; `tmp/arg0-windows` payload cache observed |
+| Gemini CLI | `%USERPROFILE%\.gemini\` (home dotdir) | dir created; `projects.json.*.tmp` writes observed |
+| Copilot CLI | `%USERPROFILE%\.copilot\` (home dotdir) + `%LOCALAPPDATA%\copilot\pkg\` (runtime cache) | `.copilot\logs` created; versioned pkg cache observed |
+| OpenCode | `%USERPROFILE%\.local\share\opencode\` (XDG-style even on Windows) + `.local\state\opencode`, `.config\opencode`, `.cache\opencode` | all four XDG dirs created by `opencode --version` |
+
+Session/history/config **files** inside these dirs require an
+authenticated run, so bundle-level discovery (which probes files) stays
+unexercised until a real session exists — the directory locations
+themselves are now confirmed, not assumed.
+
+## Verified against published app behavior (not yet probed)
+
+| Source | Windows path |
+|---|---|
+| Claude Code projects/history/settings | `%USERPROFILE%\.claude\{projects,history.jsonl}`, `%USERPROFILE%\.claude.json` |
+| Cursor ai-tracking | `%USERPROFILE%\.cursor\ai-tracking\ai-code-tracking.db` |
+| Cursor globalStorage | `%LOCALAPPDATA%\Cursor\User\globalStorage\state.vscdb` (Local is primary; Roaming also probed) |
+| Claude Desktop config | `%LOCALAPPDATA%\AnthropicClaude\claude_desktop_config.json` |
+| Roo/Cline extension tasks | both `%APPDATA%` and `%LOCALAPPDATA%` `<Editor>\User\globalStorage\<ext>\tasks` |
+| Kilo Code extension tasks (unverified) | both `%APPDATA%` and `%LOCALAPPDATA%` `<Editor>\User\globalStorage\kilocode.kilo-code\tasks` |
+
+## Unverified (GUI-only apps — cannot be probed headlessly)
+
+Cursor IDE, Claude Desktop, ChatGPT Desktop, Warp, Zed, Goose desktop.
+Their Windows candidates stay in the registry (multi-candidate probing)
+but are reported as `coverage: unverified` until observed on a real
+install.
+
+## Verification — no VM required
+
+The `.github/workflows/windows-probe.yml` workflow uses a hosted
+`windows-latest` runner as the probe machine:
+
+1. Installs the npm-distributed agent CLIs (Claude Code, Codex, Gemini
+   CLI, OpenCode, Copilot CLI) — best-effort, failures reported.
+2. Runs them headlessly (`--version`/`--help`) to initialize config dirs
+   without auth; snapshots the home/AppData dot-directories.
+3. Builds the sensor, runs `paths --json` + `paths --all --json` +
+   `doctor`, and diffs discovered bundles against the registry's win32
+   candidates.
+4. Uploads `probe-report.json` as an artifact; gaps are warnings, never
+   build failures (an app may be auth-gated or simply not installed).
+5. Every Windows hosted CI run executes the full Go suite on native Windows,
+   including `TestAllWindowsCandidatesExpandCleanly` (every win32 candidate
+   expands to a clean backslash path under the user home) and the
+   SQLite/WAL + `.zst` fixture tests.
+
+Run it on demand: `gh workflow run windows-probe.yml`, then
+`gh run download <id> -n windows-path-probe`. It also runs weekly
+(Sunday 08:00 UTC). Update the tables above from the report; anything
+the probe confirms moves from "new candidates" to "verified".
+
+GUI-only apps (Cursor IDE, Claude Desktop, ChatGPT Desktop, Warp, Zed)
+cannot be probed this way — their Windows paths stay marked unverified
+until observed on a real install. The registry probes multiple
+candidates for exactly this reason.

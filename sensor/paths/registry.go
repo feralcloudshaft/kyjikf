@@ -1,0 +1,314 @@
+// Registry data — Phase 0 scope: the Phase-1 adapter sources + discovery
+// config surfaces. Windows candidates marked NEW need on-device
+// verification; see docs/WINDOWS-PATHS.md.
+package paths
+
+// all is a convenience for bundles whose candidates are identical on all OSes.
+func all(p ...string) map[OS][]string {
+	return map[OS][]string{Darwin: p, Linux: p, Win32: p}
+}
+
+// vscodeFamilyEditors lists the VS Code-family editor app-support folders.
+var vscodeFamilyEditors = []string{"Code", "Code - Insiders", "VSCodium", "Cursor", "Windsurf"}
+
+// vscodeFamilyExtTasks builds the (editor × extension-id) task-dir matrix
+// for the Roo/Cline family, including both Windows AppData variants.
+func vscodeFamilyExtTasks(extIDs []string) map[OS][]string {
+	out := map[OS][]string{}
+	for _, editor := range vscodeFamilyEditors {
+		for _, ext := range extIDs {
+			tail := editor + "/User/globalStorage/" + ext + "/tasks"
+			out[Darwin] = append(out[Darwin], "{appsup}/"+tail)
+			out[Linux] = append(out[Linux], "{appsup}/"+tail)
+			out[Win32] = append(out[Win32], "{appdata}/"+tail, "{localappdata}/"+tail)
+		}
+	}
+	return out
+}
+
+// KnownPaths is the registry. Extend this list when adding a source adapter.
+var KnownPaths = []Bundle{
+	// ── Claude Code (CLI) ────────────────────────────────────────────
+	{
+		Slug: "claude-code.projects", Description: "Claude Code per-project session JSONL",
+		Kind: JSONLDir, Candidates: all("{home}/.claude/projects"),
+	},
+	{
+		Slug: "claude-code.history", Description: "Claude Code flat user-prompt history",
+		Kind: JSONLFile, Candidates: all("{home}/.claude/history.jsonl"),
+	},
+	{
+		Slug: "claude-code.settings", Description: "Claude Code user settings (hooks, MCP, usage stats)",
+		Kind: JSONFile,
+		Candidates: map[OS][]string{
+			Darwin: {"{home}/.claude.json", "{home}/.claude/settings.json"},
+			Linux:  {"{home}/.claude.json", "{home}/.claude/settings.json"},
+			Win32:  {"{home}/.claude.json", "{home}/.claude/settings.json"},
+		},
+	},
+	{
+		Slug: "claude-code.todos", Description: "Claude Code per-agent todo state",
+		Kind: ConfigDir, Candidates: all("{home}/.claude/todos"),
+	},
+
+	// ── ChatGPT desktop ──────────────────────────────────────────────
+	{
+		Slug: "chatgpt-desktop.conversations", Description: "ChatGPT desktop per-conversation stores (metadata + activity)",
+		Kind: ConfigDir, FullDiskAccess: true,
+		Candidates: map[OS][]string{
+			Darwin: {"{appsup}/com.openai.chat", "{appsup}/OpenAI/Atlas"},
+			// The Linux desktop build uses the same bundle-id directory
+			// under XDG config (unverified — Phase-1 spike item).
+			Linux: {"{appsup}/com.openai.chat"},
+			Win32: {"{appdata}/OpenAI/ChatGPT"},
+		},
+	},
+
+	// ── Claude Desktop ───────────────────────────────────────────────
+	{
+		Slug: "claude-desktop.sessions", Description: "Claude desktop Code-tab session metadata",
+		Kind: ConfigDir, FullDiskAccess: true,
+		Candidates: map[OS][]string{
+			Darwin: {"{appsup}/Claude/claude-code-sessions"},
+			Linux:  {"{appsup}/Claude/claude-code-sessions"},
+			Win32:  {"{appdata}/Claude/claude-code-sessions"},
+		},
+	},
+	{
+		Slug: "claude-cowork.sessions", Description: "Claude Cowork VM session store",
+		Kind: ConfigDir, FullDiskAccess: true,
+		Candidates: map[OS][]string{
+			Darwin: {"{appsup}/Claude/local-agent-mode-sessions"},
+			Linux:  {"{appsup}/Claude/local-agent-mode-sessions"},
+			Win32:  {"{appdata}/Claude/local-agent-mode-sessions"},
+		},
+	},
+	{
+		Slug: "claude-desktop.config", Description: "Claude desktop MCP servers config",
+		Kind: JSONFile,
+		Candidates: map[OS][]string{
+			Darwin: {"{appsup}/Claude/claude_desktop_config.json"},
+			Linux:  {"{appsup}/Claude/claude_desktop_config.json"},
+			Win32:  {"{localappdata}/AnthropicClaude/claude_desktop_config.json", "{appdata}/Claude/claude_desktop_config.json"},
+		},
+	},
+
+	// ── Codex CLI + Desktop ──────────────────────────────────────────
+	{
+		Slug: "codex.sessions", Description: "OpenAI Codex CLI/Desktop session rollouts",
+		Kind: JSONLDir, Candidates: all("{home}/.codex/sessions"),
+	},
+	{
+		Slug: "codex.history", Description: "Codex CLI flat prompt history",
+		Kind: JSONLFile, Candidates: all("{home}/.codex/history.jsonl"),
+	},
+	{
+		Slug: "codex.config", Description: "Codex CLI config (MCP servers, profiles)",
+		Kind: JSONFile, Candidates: all("{home}/.codex/config.toml"),
+	},
+
+	// ── Cursor (IDE + CLI) ───────────────────────────────────────────
+	{
+		Slug: "cursor.aiTracking", Description: "Cursor official AI tracking DB (commits, conversations)",
+		Kind: SQLiteDB, FullDiskAccess: true,
+		Candidates: all("{home}/.cursor/ai-tracking/ai-code-tracking.db"),
+	},
+	{
+		Slug: "cursor.globalStorage", Description: "Cursor IDE global state DB (composer chats)",
+		Kind: SQLiteDB, FullDiskAccess: true,
+		Candidates: map[OS][]string{
+			Darwin: {"{appsup}/Cursor/User/globalStorage/state.vscdb"},
+			Linux:  {"{appsup}/Cursor/User/globalStorage/state.vscdb"},
+			Win32:  {"{appdata}/Cursor/User/globalStorage/state.vscdb", "{localappdata}/Cursor/User/globalStorage/state.vscdb"},
+		},
+	},
+	{
+		Slug: "cursor.chats", Description: "Cursor CLI per-chat SQLite blob stores",
+		Kind: ConfigDir, Candidates: all("{home}/.cursor/chats"),
+	},
+	{
+		Slug: "cursor.mcp", Description: "Cursor MCP server declarations",
+		Kind: JSONFile, Candidates: all("{home}/.cursor/mcp.json"),
+	},
+
+	// ── OpenCode ─────────────────────────────────────────────────────
+	{
+		Slug: "opencode.db", Description: "OpenCode session SQLite (current storage backend)",
+		Kind: SQLiteDB, Candidates: all("{home}/.local/share/opencode/opencode.db"),
+	},
+	{
+		Slug: "opencode.storage", Description: "OpenCode legacy JSON storage (session/message/part tree)",
+		Kind: ConfigDir, Candidates: all("{home}/.local/share/opencode/storage"),
+	},
+	{
+		Slug: "opencode.config", Description: "OpenCode config (agents, MCP, permissions)",
+		Kind: JSONFile,
+		Candidates: map[OS][]string{
+			Darwin: {"{home}/.config/opencode/opencode.json", "{home}/.config/opencode/opencode.jsonc"},
+			Linux:  {"{home}/.config/opencode/opencode.json", "{home}/.config/opencode/opencode.jsonc"},
+			Win32:  {"{home}/.config/opencode/opencode.json", "{appdata}/opencode/opencode.json"}, // NEW win
+		},
+	},
+
+	// ── Gemini CLI ───────────────────────────────────────────────────
+	{
+		Slug: "gemini-cli.chats", Description: "Gemini CLI per-project chat sessions (JSON/JSONL)",
+		Kind: ConfigDir, Candidates: all("{home}/.gemini/tmp"),
+	},
+	{
+		Slug: "gemini-cli.settings", Description: "Gemini CLI settings (MCP servers, hooks)",
+		Kind: JSONFile, Candidates: all("{home}/.gemini/settings.json"),
+	},
+
+	// ── GitHub Copilot CLI ───────────────────────────────────────────
+	{
+		Slug: "copilot-cli.sessions", Description: "GitHub Copilot CLI session state (events.jsonl per session)",
+		Kind: ConfigDir, Candidates: all("{home}/.copilot/session-state"),
+	},
+	{
+		Slug: "copilot-cli.mcp", Description: "GitHub Copilot CLI MCP config",
+		Kind: JSONFile, Candidates: all("{home}/.copilot/mcp-config.json"),
+	},
+
+	// ── Roo / Cline family (editor × extension matrix) ───────────────
+	{
+		Slug: "cline-ext.tasks", Description: "Cline extension tasks (all VS Code-family editors)",
+		Kind: TasksDir, FullDiskAccess: true,
+		Candidates: vscodeFamilyExtTasks([]string{"saoudrizwan.claude-dev"}),
+	},
+	{
+		Slug: "roo-ext.tasks", Description: "Roo Code extension tasks (all VS Code-family editors)",
+		Kind: TasksDir, FullDiskAccess: true,
+		Candidates: vscodeFamilyExtTasks([]string{
+			"rooveterinaryinc.roo-cline",
+			"rooveterinaryinc.roo-code",
+			"rooveterinaryinc.roo-code-nightly",
+		}),
+	},
+	{
+		Slug: "cline-standalone.tasks", Description: "Standalone Cline CLI tasks",
+		Kind: TasksDir, Candidates: all("{home}/.cline/data/tasks"),
+	},
+	{
+		Slug: "kilo-ext.tasks", Description: "Kilo Code extension tasks (VS Code-family editors)",
+		Kind: TasksDir, FullDiskAccess: true,
+		Candidates: vscodeFamilyExtTasks([]string{"kilocode.kilo-code"}),
+	},
+
+	// ── Goose (Block) ────────────────────────────────────────────────
+	{
+		Slug: "goose.sessions", Description: "Goose session store (sessions.db + legacy per-session JSONL)",
+		Kind: ConfigDir,
+		Candidates: map[OS][]string{
+			Darwin: {"{home}/.local/share/goose/sessions"},
+			Linux:  {"{home}/.local/share/goose/sessions"},
+			Win32:  {"{appdata}/Block/goose/data/sessions"},
+		},
+	},
+
+	// ── Zed (agent panel threads) ────────────────────────────────────
+	{
+		Slug: "zed.threads", Description: "Zed agent-panel threads SQLite (zstd-compressed thread JSON)",
+		Kind: SQLiteDB,
+		Candidates: map[OS][]string{
+			Darwin: {"{appsup}/Zed/threads/threads.db"},
+			Linux:  {"{home}/.local/share/zed/threads/threads.db"},
+			Win32:  {"{localappdata}/Zed/threads/threads.db"},
+		},
+	},
+
+	// ── Qwen Code / Kiro / OpenHands ─────────────────────────────────
+	{
+		Slug: "qwen-code.chats", Description: "Qwen Code session JSONL (projects + legacy tmp roots)",
+		Kind: ConfigDir, Candidates: all("{home}/.qwen/projects", "{home}/.qwen/tmp"),
+	},
+	{
+		Slug: "kiro.sessions", Description: "Kiro IDE per-workspace chat sessions",
+		Kind: ConfigDir,
+		Candidates: map[OS][]string{
+			Darwin: {"{appsup}/Kiro/User/globalStorage/kiro.kiroagent/workspace-sessions"},
+			Linux:  {"{appsup}/Kiro/User/globalStorage/kiro.kiroagent/workspace-sessions", "{appsup}/kiro/User/globalStorage/kiro.kiroagent/workspace-sessions"},
+			Win32:  {"{appdata}/Kiro/User/globalStorage/kiro.kiroagent/workspace-sessions"},
+		},
+	},
+	{
+		Slug: "openhands.conversations", Description: "OpenHands V1 conversations (base_state + events)",
+		Kind: ConfigDir, Candidates: all("{home}/.openhands/conversations"),
+	},
+
+	// ── Continue / Amp / LM Studio ───────────────────────────────────
+	{
+		Slug: "continue.sessions", Description: "Continue chat sessions (per-session JSON + index)",
+		Kind: ConfigDir, Candidates: all("{home}/.continue/sessions"),
+	},
+	{
+		Slug: "amp.threads", Description: "Amp thread JSON store (T-<uuid>.json)",
+		Kind: ConfigDir,
+		Candidates: map[OS][]string{
+			Darwin: {"{home}/.local/share/amp/threads"},
+			Linux:  {"{home}/.local/share/amp/threads"},
+			Win32:  {"{localappdata}/amp/threads", "{appdata}/amp/threads"},
+		},
+	},
+	{
+		Slug: "lmstudio.conversations", Description: "LM Studio local chat conversations",
+		Kind: ConfigDir, Candidates: all("{home}/.lmstudio/conversations"),
+	},
+
+	// ── VS Code family (Copilot Chat) ────────────────────────────────
+	{
+		Slug: "vscode.workspaceStorage", Description: "VS Code-family per-workspace storage (Copilot chatSessions)",
+		Kind: ConfigDir,
+		Candidates: map[OS][]string{
+			Darwin: {
+				"{appsup}/Code/User/workspaceStorage",
+				"{appsup}/Code - Insiders/User/workspaceStorage",
+				"{appsup}/VSCodium/User/workspaceStorage",
+				"{home}/.vscode-server/data/User/workspaceStorage",
+			},
+			Linux: {
+				"{home}/.vscode-server/data/User/workspaceStorage",
+				"{appsup}/Code/User/workspaceStorage",
+				"{appsup}/Code - Insiders/User/workspaceStorage",
+				"{appsup}/VSCodium/User/workspaceStorage",
+			},
+			Win32: {
+				"{appdata}/Code/User/workspaceStorage",
+				"{localappdata}/Code/User/workspaceStorage",
+				"{appdata}/Code - Insiders/User/workspaceStorage",
+				"{appdata}/VSCodium/User/workspaceStorage",
+			},
+		},
+	},
+
+	// ── Aider (opt-in analytics log) ─────────────────────────────────
+	{
+		Slug: "aider.analytics", Description: "Aider analytics JSONL (message_send events; opt-in)",
+		Kind: JSONLFile, Candidates: all("{home}/.aider/analytics.jsonl"),
+	},
+
+	// ── Warp terminal (agent mode) ───────────────────────────────────
+	{
+		Slug: "warp.sqlite", Description: "Warp terminal SQLite (agent_conversations)",
+		Kind: SQLiteDB, FullDiskAccess: true,
+		Candidates: map[OS][]string{
+			Darwin: {"{appsup}/dev.warp.Warp-Stable/warp.sqlite"},
+			Linux:  {"{appsup}/warp/warp.sqlite"},
+			Win32:  {"{localappdata}/warp/warp.sqlite"},
+		},
+	},
+
+	// ── Credential homes (token-scan surface, metadata only) ─────────
+	{
+		Slug: "credentials.aws", Description: "AWS shared credentials file (existence + permissions only)",
+		Kind: ConfigDir, Candidates: all("{home}/.aws"),
+	},
+	{
+		Slug: "credentials.ssh", Description: "SSH key directory (existence + permissions only)",
+		Kind: ConfigDir, Candidates: all("{home}/.ssh"),
+	},
+	{
+		Slug: "credentials.npm", Description: "npm auth config (existence + permissions only)",
+		Kind: JSONFile, Candidates: all("{home}/.npmrc"),
+	},
+}

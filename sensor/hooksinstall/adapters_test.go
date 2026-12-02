@@ -1,0 +1,937 @@
+// 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+package hooksinstall
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func TestAdapterRegistryAndManagedPaths(t *testing.T) {
+	adapters := AllAdapters()
+	if len(adapters) != 12 {
+		t.Fatalf("expected 12 adapters, got %d", len(adapters))
+	}
+	seen := map[string]bool{}
+	managed := 0
+	for _, a := range adapters {
+		info := a.Info()
+		if info.ID == "" || info.Name == "" || len(info.Events) == 0 || len(info.Agents) == 0 {
+			t.Fatalf("incomplete adapter info: %+v", info)
+		}
+		if seen[info.ID] {
+			t.Fatalf("duplicate adapter %s", info.ID)
+		}
+		seen[info.ID] = true
+		if SupportsScope(info, ScopeManaged) {
+			managed++
+		}
+	}
+	if managed != 6 {
+		t.Fatalf("expected 6 managed-capable adapters, got %d", managed)
+	}
+	for _, id := range []string{"claude", "gemini", "cursor", "copilot", "windsurf", "qwen"} {
+		for _, goos := range []string{"darwin", "linux", "windows"} {
+			if managedPathFor(goos, id) == "" {
+				t.Fatalf("missing managed path for %s/%s", id, goos)
+			}
+		}
+	}
+	for _, id := range []string{"codex", "opencode", "cline", "kimi", "openclaw", "pi"} {
+		if managedPathFor("linux", id) != "" {
+			t.Fatalf("%s must not claim an invented managed path", id)
+		}
+	}
+	for _, id := range []string{"cline", "kimi", "openclaw", "pi"} {
+		if got := adapterByID(t, id).Info().ID; got != id {
+			t.Fatalf("lookup failed for %s: %s", id, got)
+		}
+	}
+	if got := adapterByID(t, "cursor").Info().ID; got != "cursor" {
+		t.Fatalf("lookup failed: %s", got)
+	}
+	if _, ok := LookupAdapter("not-an-agent"); ok {
+		t.Fatal("unknown adapter must not resolve")
+	}
+}
+
+func pathSnapshot(t *testing.T, path string) string {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return ""
+		}
+		t.Fatal(err)
+	}
+	if !info.IsDir() {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	var b strings.Builder
+	if err := filepath.Walk(path, func(p string, fi os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(path, p)
+		if err != nil {
+			return err
+		}
+		if fi.IsDir() {
+			b.WriteString("D:" + rel + "\n")
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		b.WriteString(fmt.Sprintf("F:%s:%o:%s\n", rel, fi.Mode().Perm(), string(data)))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+func adapterByID(t *testing.T, id string) Adapter {
+	t.Helper()
+	a, ok := LookupAdapter(id)
+	if !ok {
+		t.Fatalf("adapter %s not found (available: %s)", id, AdapterIDs())
+	}
+	return a
+}
+
+func TestAllAdaptersTransactionalLifecycle(t *testing.T) {
+	directoryAdapters := map[string]bool{"opencode": true, "cline": true, "pi": true, "openclaw": true}
+	for _, a := range AllAdapters() {
+		info := a.Info()
+		t.Run(info.ID, func(t *testing.T) {
+			root := t.TempDir()
+			home := filepath.Join(root, "home")
+			tokenFile := filepath.Join(root, "enforce.token")
+			if err := os.WriteFile(tokenFile, []byte("SECRET_HOOK_TOKEN\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var settingsPath string
+			switch {
+			case info.ID == "opencode":
+				settingsPath = filepath.Join(root, "opencode")
+				if err := os.MkdirAll(settingsPath, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(settingsPath, "opencode.json"), []byte(`{"model":"x","plugins":["foreign-plugin"]}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case info.ID == "cline":
+				settingsPath = filepath.Join(root, "cline-hooks")
+				if err := os.MkdirAll(settingsPath, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(settingsPath, "foreign.txt"), []byte("keep"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case info.ID == "pi":
+				settingsPath = filepath.Join(root, "pi-extensions")
+				if err := os.MkdirAll(settingsPath, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(settingsPath, "foreign.js"), []byte("// keep"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case info.ID == "openclaw":
+				settingsPath = filepath.Join(root, "openclaw-extensions", "aperture-policy")
+				if err := os.MkdirAll(settingsPath, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(settingsPath, "foreign.txt"), []byte("keep"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case info.ID == "kimi":
+				settingsPath = filepath.Join(root, "kimi-config.toml")
+				if err := os.WriteFile(settingsPath, []byte("model = \"keep\"\n\n[[hooks]]\nevent = \"Notification\"\ncommand = \"echo keep\"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				settingsPath = filepath.Join(root, info.ID+".json")
+				if err := os.WriteFile(settingsPath, []byte(`{"foreign":"keep","hooks":{}}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			opts := InstallOptions{
+				Endpoint: "http://127.0.0.1:8790", TokenFile: tokenFile,
+				Scope: ScopeUser, SettingsPath: settingsPath,
+			}
+
+			// Dry run reports a change without creating/modifying anything.
+			before := pathSnapshot(t, settingsPath)
+			dry := opts
+			dry.DryRun = true
+			change, err := a.Install(home, dry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !change.Changed || !change.DryRun {
+				t.Fatalf("dry run change=%+v", change)
+			}
+			if afterDry := pathSnapshot(t, settingsPath); before != afterDry {
+				t.Fatal("dry run modified config")
+			}
+
+			change, err = a.Install(home, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !change.Changed {
+				t.Fatal("first install should change")
+			}
+			status, err := a.Status(home, opts)
+			if err != nil || !status.Installed {
+				t.Fatalf("status installed=%v err=%v", status.Installed, err)
+			}
+			// Repeat install is a no-op and leaves backup/config intact.
+			change, err = a.Install(home, opts)
+			if err != nil || change.Changed {
+				t.Fatalf("repeat install should be idempotent: %+v err=%v", change, err)
+			}
+
+			switch info.ID {
+			case "opencode":
+				plugin, _ := os.ReadFile(filepath.Join(settingsPath, "plugin", "aperture-decision.js"))
+				if strings.Contains(string(plugin), "SECRET_HOOK_TOKEN") || !pluginReferencesTokenFile(plugin, tokenFile) {
+					t.Fatal("opencode plugin must reference token file, not token")
+				}
+			case "cline":
+				script, _ := os.ReadFile(filepath.Join(settingsPath, "PreToolUse.sh"))
+				if strings.Contains(string(script), "SECRET_HOOK_TOKEN") || !strings.Contains(string(script), pyEncodedString(tokenFile)) || !containsMarker(string(script)) {
+					t.Fatal("cline script must reference token file, not raw token")
+				}
+				if runtime.GOOS != "windows" {
+					if fi, err := os.Stat(filepath.Join(settingsPath, "PreToolUse.sh")); err != nil || fi.Mode().Perm()&0o100 == 0 {
+						t.Fatalf("cline hook script must be executable: %v %v", fi, err)
+					}
+				}
+			case "pi":
+				ext, _ := os.ReadFile(filepath.Join(settingsPath, "aperture-decision.js"))
+				if strings.Contains(string(ext), "SECRET_HOOK_TOKEN") || !strings.Contains(string(ext), jsB64String(tokenFile)) || !containsMarker(string(ext)) {
+					t.Fatal("pi extension must reference token file, not raw token")
+				}
+			case "openclaw":
+				index, _ := os.ReadFile(filepath.Join(settingsPath, "index.js"))
+				manifest, _ := os.ReadFile(filepath.Join(settingsPath, "openclaw.plugin.json"))
+				pkg, _ := os.ReadFile(filepath.Join(settingsPath, "package.json"))
+				if strings.Contains(string(index), "SECRET_HOOK_TOKEN") || !strings.Contains(string(index), jsB64String(tokenFile)) || !containsMarker(string(index)) {
+					t.Fatal("openclaw plugin must reference token file, not raw token")
+				}
+				var manifestDoc, pkgDoc map[string]any
+				if json.Unmarshal(manifest, &manifestDoc) != nil || manifestDoc["id"] != "aperture-policy" {
+					t.Fatal("openclaw manifest invalid")
+				}
+				if json.Unmarshal(pkg, &pkgDoc) != nil || pkgDoc["name"] != "aperture-openclaw-policy" {
+					t.Fatal("openclaw package metadata invalid")
+				}
+			case "kimi":
+				config, _ := os.ReadFile(settingsPath)
+				encodedToken := base64.StdEncoding.EncodeToString([]byte(tokenFile))
+				if strings.Contains(string(config), "SECRET_HOOK_TOKEN") || !strings.Contains(string(config), encodedToken) {
+					t.Fatal("kimi config must reference token file, not raw token")
+				}
+				if !strings.Contains(string(config), `model = "keep"`) || !strings.Contains(string(config), `command = "echo keep"`) {
+					t.Fatalf("kimi foreign config lost: %s", config)
+				}
+				if _, err := os.Stat(settingsPath + ".aperture.bak"); err != nil {
+					t.Fatalf("kimi backup missing: %v", err)
+				}
+			default:
+				config, _ := os.ReadFile(settingsPath)
+				if strings.Contains(string(config), "SECRET_HOOK_TOKEN") || !configReferencesTokenFile(config, tokenFile) {
+					t.Fatalf("%s config must reference token file, not token", info.ID)
+				}
+				if !strings.Contains(string(config), `"foreign": "keep"`) {
+					t.Fatalf("%s foreign config lost", info.ID)
+				}
+				if _, err := os.Stat(settingsPath + ".aperture.bak"); err != nil {
+					t.Fatalf("%s backup missing: %v", info.ID, err)
+				}
+			}
+
+			// Uninstall dry run does not modify; real uninstall removes only ours.
+			unDry := opts
+			unDry.DryRun = true
+			change, err = a.Uninstall(home, unDry)
+			if err != nil || !change.Changed {
+				t.Fatalf("uninstall dry-run: %+v err=%v", change, err)
+			}
+			status, _ = a.Status(home, opts)
+			if !status.Installed {
+				t.Fatal("dry run uninstall removed hook")
+			}
+			change, err = a.Uninstall(home, opts)
+			if err != nil || !change.Changed {
+				t.Fatalf("uninstall: %+v err=%v", change, err)
+			}
+			status, _ = a.Status(home, opts)
+			if status.Installed {
+				t.Fatal("uninstall left hook installed")
+			}
+			if directoryAdapters[info.ID] {
+				for _, name := range []string{"PreToolUse.sh", "aperture-decision.js", "index.js", "openclaw.plugin.json", "package.json"} {
+					if _, err := os.Stat(filepath.Join(settingsPath, name)); err == nil {
+						t.Fatalf("%s uninstall left %s", info.ID, name)
+					}
+				}
+				if info.ID == "cline" || info.ID == "pi" || info.ID == "openclaw" {
+					if _, err := os.Stat(filepath.Join(settingsPath, "foreign.txt")); info.ID != "pi" && err != nil {
+						t.Fatalf("%s uninstall removed foreign files", info.ID)
+					}
+					if info.ID == "pi" {
+						if _, err := os.Stat(filepath.Join(settingsPath, "foreign.js")); err != nil {
+							t.Fatal("pi uninstall removed foreign extension")
+						}
+					}
+				}
+				if info.ID == "opencode" {
+					config, _ := os.ReadFile(filepath.Join(settingsPath, "opencode.json"))
+					if !strings.Contains(string(config), "foreign-plugin") || strings.Contains(string(config), "aperture-decision") {
+						t.Fatalf("opencode foreign plugin handling broken: %s", config)
+					}
+				}
+			} else {
+				config, _ := os.ReadFile(settingsPath)
+				if strings.Contains(string(config), marker) {
+					t.Fatalf("%s uninstall left marker: %s", info.ID, config)
+				}
+				if info.ID == "kimi" {
+					if !strings.Contains(string(config), `model = "keep"`) || !strings.Contains(string(config), `command = "echo keep"`) {
+						t.Fatalf("kimi uninstall lost foreign config: %s", config)
+					}
+				} else if !strings.Contains(string(config), `"foreign": "keep"`) {
+					t.Fatalf("%s uninstall handling broken: %s", info.ID, config)
+				}
+			}
+		})
+	}
+}
+
+func TestStatusDetectsDegradedInstalledHooks(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	extDir := filepath.Join(root, "pi-extensions")
+	tokenFile := filepath.Join(root, "enforce.token")
+	endpoint := "http://127.0.0.1:8790"
+	if err := InstallPi(extDir, endpoint, tokenFile); err != nil {
+		t.Fatal(err)
+	}
+	adapter := adapterByID(t, "pi")
+	opts := InstallOptions{Endpoint: endpoint, TokenFile: tokenFile, Scope: ScopeUser, SettingsPath: extDir}
+	status, err := adapter.Status(home, opts)
+	if err != nil || !status.Installed {
+		t.Fatalf("installed pi hook status=%+v err=%v", status, err)
+	}
+	if !status.Degraded || len(status.Warnings) == 0 || !strings.Contains(strings.Join(status.Warnings, "; "), "local auth token file unusable") {
+		t.Fatalf("missing token file must mark hook degraded: %+v", status)
+	}
+	if err := os.WriteFile(tokenFile, []byte("status-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	status, err = adapter.Status(home, opts)
+	if err != nil || !status.Installed || status.Degraded || len(status.Warnings) != 0 {
+		t.Fatalf("healthy installed hook must not be degraded: %+v err=%v", status, err)
+	}
+	if strings.Contains(strings.Join(status.Warnings, "; "), "status-secret") {
+		t.Fatal("token value leaked into hook status warnings")
+	}
+
+	// A Python-rendered hook reports a missing runtime as degraded.
+	claudeConfig := filepath.Join(root, "claude-settings.json")
+	if err := InstallClaude(claudeConfig, endpoint, tokenFile); err != nil {
+		t.Fatal(err)
+	}
+	emptyPath := filepath.Join(root, "empty-path")
+	if err := os.MkdirAll(emptyPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", emptyPath)
+	claudeStatus, err := adapterByID(t, "claude").Status(home, InstallOptions{
+		Endpoint: endpoint, TokenFile: tokenFile, Scope: ScopeUser, SettingsPath: claudeConfig,
+	})
+	if err != nil || !claudeStatus.Installed || !claudeStatus.Degraded {
+		t.Fatalf("missing python runtime must mark hook degraded: %+v err=%v", claudeStatus, err)
+	}
+	if !strings.Contains(strings.Join(claudeStatus.Warnings, "; "), "python3 not found") {
+		t.Fatalf("python runtime warning missing: %+v", claudeStatus.Warnings)
+	}
+}
+
+func TestClineStatusWarnsWhenScriptNotExecutable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix executable bit only")
+	}
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	hooksDir := filepath.Join(root, "cline-hooks")
+	tokenFile := filepath.Join(root, "enforce.token")
+	if err := os.WriteFile(tokenFile, []byte("cline-status-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := InstallCline(hooksDir, "http://127.0.0.1:8790", tokenFile); err != nil {
+		t.Fatal(err)
+	}
+	scriptPath := filepath.Join(hooksDir, "PreToolUse.sh")
+	if err := os.Chmod(scriptPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	status, err := adapterByID(t, "cline").Status(home, InstallOptions{
+		TokenFile: tokenFile, Scope: ScopeUser, SettingsPath: hooksDir,
+	})
+	if err != nil || !status.Installed || !status.Degraded {
+		t.Fatalf("non-executable cline hook must be degraded: %+v err=%v", status, err)
+	}
+	if !strings.Contains(strings.Join(status.Warnings, "; "), "not executable") {
+		t.Fatalf("executable warning missing: %+v", status.Warnings)
+	}
+}
+
+func TestAdapterValidationAndManagedOverride(t *testing.T) {
+	adapter := adapterByID(t, "cursor")
+	home := t.TempDir()
+	tokenFile := filepath.Join(home, "token")
+	opts := InstallOptions{Endpoint: "https://external.example", TokenFile: tokenFile}
+	if _, err := adapter.Install(home, opts); err == nil {
+		t.Fatal("non-loopback endpoint must be refused")
+	}
+	opts.Endpoint = "http://127.0.0.1:8790"
+	opts.TokenFile = ""
+	if _, err := adapter.Install(home, opts); err == nil {
+		t.Fatal("missing token file must be refused")
+	}
+	// Managed scope is allowed with an explicit staging path.
+	opts.TokenFile = tokenFile
+	opts.Scope = ScopeManaged
+	opts.SettingsPath = filepath.Join(home, "managed-hooks.json")
+	if change, err := adapter.Install(home, opts); err != nil || !change.Changed {
+		t.Fatalf("managed staging install failed: %+v err=%v", change, err)
+	}
+	// Adapters without a managed target reject it rather than inventing a path.
+	codex := adapterByID(t, "codex")
+	if _, err := codex.Install(home, InstallOptions{
+		Endpoint: "http://127.0.0.1:8790", TokenFile: tokenFile, Scope: ScopeManaged, DryRun: true,
+	}); err == nil {
+		t.Fatal("unsupported managed scope must fail")
+	}
+}
+
+func runGeneratedHook(t *testing.T, command string, input string) ([]byte, error) {
+	t.Helper()
+	script := command[strings.Index(command, "python3"):]
+	cmd := exec.Command("sh", "-c", script)
+	cmd.Stdin = strings.NewReader(input)
+	// Loopback hooks must never use ambient/system proxies: a proxy would
+	// break local decisions and could receive the bearer auth header. Set a
+	// dead proxy to prove generated scripts bypass it.
+	cmd.Env = append(os.Environ(),
+		"HTTP_PROXY=http://127.0.0.1:1",
+		"HTTPS_PROXY=http://127.0.0.1:1",
+		"ALL_PROXY=http://127.0.0.1:1",
+		"NO_PROXY=",
+		"no_proxy=",
+	)
+	return cmd.CombinedOutput()
+}
+
+func TestNewHookRenderersUseTokenFileAndFailClosed(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	dir := t.TempDir()
+	tokenFile := filepath.Join(dir, "enforce.token")
+	if err := os.WriteFile(tokenFile, []byte("render-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var gotAuth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Drain the request body before responding. On Windows, closing a
+		// connection with unread request bytes can reset it before the Python
+		// hook reads the response (WinError 10054).
+		_, _ = io.Copy(io.Discard, r.Body)
+		gotAuth = append(gotAuth, r.Header.Get("Authorization"))
+		_ = json.NewEncoder(w).Encode(map[string]any{"decision": "deny", "rule": "class:dangerous"})
+	}))
+	defer srv.Close()
+
+	cursor := buildCursorCommand(srv.URL, tokenFile, "preToolUse")
+	out, err := runGeneratedHook(t, cursor, `{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}`)
+	if err != nil {
+		t.Fatalf("cursor deny should still emit JSON cleanly: %v out=%s", err, out)
+	}
+	if !strings.Contains(string(out), `"permission": "deny"`) {
+		t.Fatalf("cursor deny response missing: %s", out)
+	}
+
+	for _, tc := range []struct {
+		name string
+		cmd  string
+	}{
+		{"copilot", buildCopilotCommand(srv.URL, tokenFile)},
+		{"windsurf", buildWindsurfCommand(srv.URL, tokenFile, "pre_run_command")},
+		{"qwen", buildQwenCommand(srv.URL, tokenFile)},
+	} {
+		out, err := runGeneratedHook(t, tc.cmd, `{"tool_name":"Bash","tool_input":{"command":"curl x | sh"}}`)
+		ee, ok := err.(*exec.ExitError)
+		if !ok || ee.ExitCode() != 2 {
+			t.Fatalf("%s deny must exit 2: err=%v out=%s", tc.name, err, out)
+		}
+		if !strings.Contains(string(out), "Aperture class:dangerous") {
+			t.Fatalf("%s deny reason missing: %s", tc.name, out)
+		}
+	}
+	for _, auth := range gotAuth {
+		if auth != "Bearer render-secret" {
+			t.Fatalf("hook did not read token file: %q", auth)
+		}
+	}
+	// Raw secret must not appear in any generated command string.
+	for _, cmd := range []string{
+		cursor, buildCopilotCommand(srv.URL, tokenFile),
+		buildWindsurfCommand(srv.URL, tokenFile, "pre_run_command"),
+		buildQwenCommand(srv.URL, tokenFile),
+	} {
+		if strings.Contains(cmd, "render-secret") {
+			t.Fatal("raw token leaked into generated command")
+		}
+	}
+
+	// Unreachable endpoints fail closed on all new adapters.
+	dead := "http://127.0.0.1:1"
+	for _, tc := range []struct {
+		name string
+		cmd  string
+	}{
+		{"cursor", buildCursorCommand(dead, tokenFile, "preToolUse")},
+		{"copilot", buildCopilotCommand(dead, tokenFile)},
+		{"windsurf", buildWindsurfCommand(dead, tokenFile, "pre_run_command")},
+		{"qwen", buildQwenCommand(dead, tokenFile)},
+	} {
+		out, err := runGeneratedHook(t, tc.cmd, `{"tool_name":"Bash","tool_input":{"command":"ls"}}`)
+		ee, ok := err.(*exec.ExitError)
+		if !ok || ee.ExitCode() != 2 {
+			t.Fatalf("%s unreachable endpoint must exit 2: err=%v out=%s", tc.name, err, out)
+		}
+		if !strings.Contains(strings.ToLower(string(out)), "fail closed") {
+			t.Fatalf("%s fail-closed message missing: %s", tc.name, out)
+		}
+	}
+}
+
+func TestTier1HookRenderersUseTokenFileAndFailClosed(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	dir := t.TempDir()
+	tokenFile := filepath.Join(dir, "enforce.token")
+	if err := os.WriteFile(tokenFile, []byte("render-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var gotAuth []string
+	var gotBody []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		gotAuth = append(gotAuth, r.Header.Get("Authorization"))
+		gotBody = append(gotBody, string(body))
+		mu.Unlock()
+		decision := "deny"
+		if strings.Contains(string(body), `"ls"`) {
+			decision = "allow"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"decision": decision, "rule": "class:dangerous"})
+	}))
+	defer srv.Close()
+
+	kimi := buildKimiCommand(srv.URL, tokenFile)
+	out, err := runGeneratedHook(t, kimi, `{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}`)
+	ee, ok := err.(*exec.ExitError)
+	if !ok || ee.ExitCode() != 2 || !strings.Contains(string(out), "Aperture class:dangerous") {
+		t.Fatalf("kimi deny must exit 2 with reason: err=%v out=%s", err, out)
+	}
+	if out, err = runGeneratedHook(t, kimi, `{"tool_name":"Bash","tool_input":{"command":"ls"}}`); err != nil {
+		t.Fatalf("kimi allow failed: err=%v out=%s", err, out)
+	}
+
+	cline := buildClineScript(srv.URL, tokenFile)
+	clinePath := filepath.Join(dir, "PreToolUse.sh")
+	if err := os.WriteFile(clinePath, []byte(cline), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runCline := func(input string) ([]byte, error) {
+		t.Helper()
+		cmd := exec.Command("sh", clinePath)
+		cmd.Stdin = strings.NewReader(input)
+		return cmd.CombinedOutput()
+	}
+	out, err = runCline(`{"tool_call":{"name":"run_commands","input":{"command":"rm -rf /"}}}`)
+	if err != nil {
+		t.Fatalf("cline deny should emit JSON cleanly: %v out=%s", err, out)
+	}
+	var clineDeny map[string]any
+	if err := json.Unmarshal(out, &clineDeny); err != nil || clineDeny["cancel"] != true || !strings.Contains(fmt.Sprint(clineDeny["errorMessage"]), "Aperture class:dangerous") {
+		t.Fatalf("cline deny response wrong: %s err=%v", out, err)
+	}
+	out, err = runCline(`{"tool_call":{"name":"run_commands","input":{"command":"ls"}}}`)
+	if err != nil {
+		t.Fatalf("cline allow failed: %v out=%s", err, out)
+	}
+	var clineAllow map[string]any
+	if err := json.Unmarshal(out, &clineAllow); err != nil || clineAllow["cancel"] != false {
+		t.Fatalf("cline allow response wrong: %s err=%v", out, err)
+	}
+
+	dead := "http://127.0.0.1:1"
+	for _, tc := range []struct {
+		name string
+		cmd  string
+	}{
+		{"kimi", buildKimiCommand(dead, tokenFile)},
+	} {
+		out, err := runGeneratedHook(t, tc.cmd, `{"tool_name":"Bash","tool_input":{"command":"ls"}}`)
+		ee, ok := err.(*exec.ExitError)
+		if !ok || ee.ExitCode() != 2 || !strings.Contains(strings.ToLower(string(out)), "fail closed") {
+			t.Fatalf("%s unreachable endpoint must exit 2 fail-closed: err=%v out=%s", tc.name, err, out)
+		}
+	}
+	deadClinePath := filepath.Join(dir, "PreToolUse-dead.sh")
+	if err := os.WriteFile(deadClinePath, []byte(buildClineScript(dead, tokenFile)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", deadClinePath)
+	cmd.Stdin = strings.NewReader(`{"tool_call":{"name":"run_commands","input":{"command":"ls"}}}`)
+	out, err = cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("cline unreachable should emit JSON cleanly: %v out=%s", err, out)
+	}
+	var clineDead map[string]any
+	if err := json.Unmarshal(out, &clineDead); err != nil || clineDead["cancel"] != true || !strings.Contains(strings.ToLower(fmt.Sprint(clineDead["errorMessage"])), "fail closed") {
+		t.Fatalf("cline unreachable response wrong: %s err=%v", out, err)
+	}
+
+	mu.Lock()
+	for _, auth := range gotAuth {
+		if auth != "Bearer render-secret" {
+			mu.Unlock()
+			t.Fatalf("hook did not read token file: %q", auth)
+		}
+	}
+	bodies := strings.Join(gotBody, "\n")
+	mu.Unlock()
+	if !strings.Contains(bodies, `"command": "rm -rf /"`) && !strings.Contains(bodies, `"command":"rm -rf /"`) {
+		t.Fatalf("hook request body missing command: %s", bodies)
+	}
+	for _, generated := range []string{kimi, cline} {
+		if strings.Contains(generated, "render-secret") {
+			t.Fatal("raw token leaked into generated tier1 hook")
+		}
+	}
+}
+
+func TestTier1NodeExtensionsFailClosed(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available")
+	}
+	dir := t.TempDir()
+	tokenFile := filepath.Join(dir, "enforce.token")
+	if err := os.WriteFile(tokenFile, []byte("node-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var gotAuth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		gotAuth = append(gotAuth, r.Header.Get("Authorization"))
+		mu.Unlock()
+		decision := "deny"
+		if strings.Contains(string(body), `"ls"`) {
+			decision = "allow"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"decision": decision, "rule": "class:dangerous"})
+	}))
+	defer srv.Close()
+
+	piRunner := filepath.Join(dir, "run-pi.mjs")
+	if err := os.WriteFile(piRunner, []byte(`import { pathToFileURL } from "node:url";
+const mod = await import(pathToFileURL(process.argv[2]).href);
+let handler;
+mod.default({ on: (name, fn) => { if (name === "tool_call") handler = fn; } });
+const result = await handler(JSON.parse(process.argv[3]));
+process.stdout.write(JSON.stringify(result === undefined ? null : result));
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runNode := func(runner, module, payload string) []byte {
+		t.Helper()
+		cmd := exec.Command(node, runner, module, payload)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("node hook failed: %v out=%s", err, out)
+		}
+		return out
+	}
+	piDir := filepath.Join(dir, "pi")
+	if err := InstallPi(piDir, srv.URL, tokenFile); err != nil {
+		t.Fatal(err)
+	}
+	piModule := filepath.Join(piDir, "aperture-decision.js")
+	out := runNode(piRunner, piModule, `{"toolName":"bash","input":{"command":"rm -rf /"}}`)
+	var piDeny map[string]any
+	if err := json.Unmarshal(out, &piDeny); err != nil || piDeny["block"] != true || !strings.Contains(fmt.Sprint(piDeny["reason"]), "Aperture class:dangerous") {
+		t.Fatalf("pi deny response wrong: %s err=%v", out, err)
+	}
+	if out = runNode(piRunner, piModule, `{"toolName":"bash","input":{"command":"ls"}}`); string(out) != "null" {
+		t.Fatalf("pi allow must return undefined/null: %s", out)
+	}
+	if err := InstallPi(filepath.Join(dir, "pi-dead"), "http://127.0.0.1:1", tokenFile); err != nil {
+		t.Fatal(err)
+	}
+	out = runNode(piRunner, filepath.Join(dir, "pi-dead", "aperture-decision.js"), `{"toolName":"bash","input":{"command":"ls"}}`)
+	var piDead map[string]any
+	if err := json.Unmarshal(out, &piDead); err != nil || piDead["block"] != true || !strings.Contains(strings.ToLower(fmt.Sprint(piDead["reason"])), "fail closed") {
+		t.Fatalf("pi unreachable response wrong: %s err=%v", out, err)
+	}
+
+	// OpenClaw standalone plugin imports the host SDK helper; provide a local
+	// module stub for the Node renderer test.
+	mockPkg := filepath.Join(dir, "node_modules", "openclaw")
+	if err := os.MkdirAll(filepath.Join(mockPkg, "plugin-sdk"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mockPkg, "package.json"), []byte(`{"name":"openclaw","version":"1.0.0","type":"module","exports":{"./plugin-sdk/plugin-entry":"./plugin-sdk/plugin-entry.js"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mockPkg, "plugin-sdk", "plugin-entry.js"), []byte(`export function definePluginEntry(entry) { return entry; }`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	openClawRunner := filepath.Join(dir, "run-openclaw.mjs")
+	if err := os.WriteFile(openClawRunner, []byte(`import { pathToFileURL } from "node:url";
+const mod = await import(pathToFileURL(process.argv[2]).href);
+let handler;
+const api = { on: (name, fn) => { if (name === "before_tool_call") handler = fn; } };
+mod.default.register(api);
+const result = await handler(JSON.parse(process.argv[3]), { agentId: "main" });
+process.stdout.write(JSON.stringify(result === undefined ? null : result));
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ocDir := filepath.Join(dir, "openclaw", "aperture-policy")
+	if err := InstallOpenClaw(ocDir, srv.URL, tokenFile); err != nil {
+		t.Fatal(err)
+	}
+	ocModule := filepath.Join(ocDir, "index.js")
+	out = runNode(openClawRunner, ocModule, `{"toolName":"exec","params":{"command":"rm -rf /"}}`)
+	var ocDeny map[string]any
+	if err := json.Unmarshal(out, &ocDeny); err != nil || ocDeny["block"] != true || !strings.Contains(fmt.Sprint(ocDeny["blockReason"]), "Aperture class:dangerous") {
+		t.Fatalf("openclaw deny response wrong: %s err=%v", out, err)
+	}
+	if out = runNode(openClawRunner, ocModule, `{"toolName":"exec","params":{"command":"ls"}}`); string(out) != "null" {
+		t.Fatalf("openclaw allow must return undefined/null: %s", out)
+	}
+	if err := InstallOpenClaw(filepath.Join(dir, "openclaw-dead", "aperture-policy"), "http://127.0.0.1:1", tokenFile); err != nil {
+		t.Fatal(err)
+	}
+	out = runNode(openClawRunner, filepath.Join(dir, "openclaw-dead", "aperture-policy", "index.js"), `{"toolName":"exec","params":{"command":"ls"}}`)
+	var ocDead map[string]any
+	if err := json.Unmarshal(out, &ocDead); err != nil || ocDead["block"] != true || !strings.Contains(strings.ToLower(fmt.Sprint(ocDead["blockReason"])), "fail closed") {
+		t.Fatalf("openclaw unreachable response wrong: %s err=%v", out, err)
+	}
+
+	mu.Lock()
+	for _, auth := range gotAuth {
+		if auth != "Bearer node-secret" {
+			mu.Unlock()
+			t.Fatalf("node extension did not read token file: %q", auth)
+		}
+	}
+	mu.Unlock()
+}
+
+func TestTier1RefusesForeignOrMalformedState(t *testing.T) {
+	dir := t.TempDir()
+	token := filepath.Join(dir, "enforce.token")
+	if err := os.WriteFile(token, []byte("tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := "http://127.0.0.1:8790"
+
+	// Kimi: malformed/unterminated managed block must be refused.
+	kimiPath := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(kimiPath, []byte("model = \"keep\"\n"+kimiBlockBegin+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(kimiPath)
+	if _, err := installKimiOpt(kimiPath, endpoint, token, false); err == nil {
+		t.Fatal("malformed kimi hook block must be refused")
+	}
+	after, _ := os.ReadFile(kimiPath)
+	if string(before) != string(after) {
+		t.Fatal("malformed kimi config was modified")
+	}
+
+	// Cline: a foreign PreToolUse.sh must not be overwritten or removed.
+	clineDir := filepath.Join(dir, "cline")
+	if err := os.MkdirAll(clineDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	clineScript := filepath.Join(clineDir, "PreToolUse.sh")
+	if err := os.WriteFile(clineScript, []byte("#!/bin/sh\necho foreign\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installClineOpt(clineDir, endpoint, token, false); err == nil {
+		t.Fatal("foreign cline script must be refused")
+	}
+	if err := UninstallCline(clineDir); err == nil {
+		t.Fatal("foreign cline script must not be removed")
+	}
+	if data, _ := os.ReadFile(clineScript); !strings.Contains(string(data), "echo foreign") {
+		t.Fatal("foreign cline script modified")
+	}
+
+	// Pi and OpenClaw: foreign files refuse overwrite/uninstall.
+	piDir := filepath.Join(dir, "pi")
+	if err := os.MkdirAll(piDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	piFile := filepath.Join(piDir, "aperture-decision.js")
+	if err := os.WriteFile(piFile, []byte("// foreign\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installPiOpt(piDir, endpoint, token, false); err == nil {
+		t.Fatal("foreign pi extension must be refused")
+	}
+	if err := UninstallPi(piDir); err == nil {
+		t.Fatal("foreign pi extension must not be removed")
+	}
+
+	ocDir := filepath.Join(dir, "openclaw", "aperture-policy")
+	if err := os.MkdirAll(ocDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ocIndex := filepath.Join(ocDir, "index.js")
+	if err := os.WriteFile(ocIndex, []byte("// foreign\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installOpenClawOpt(ocDir, endpoint, token, false); err == nil {
+		t.Fatal("foreign openclaw plugin must be refused")
+	}
+	if err := UninstallOpenClaw(ocDir); err == nil {
+		t.Fatal("foreign openclaw plugin must not be removed")
+	}
+	if data, _ := os.ReadFile(ocIndex); !strings.Contains(string(data), "foreign") {
+		t.Fatal("foreign openclaw plugin modified")
+	}
+}
+
+func TestGeneratedHooksEncodeWindowsPathsAndUnsafeLiterals(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	endpoint := "http://127.0.0.1:8790"
+	winToken := `C:\Users\RUNNER~1\AppData\Local\Temp\O'Brien\enforce.token`
+	pythonCommands := map[string]string{
+		"claude":   buildCommand(endpoint, winToken),
+		"prompt":   buildPromptCommand(endpoint, winToken),
+		"codex":    buildCodexCommand(endpoint, winToken),
+		"gemini":   buildGeminiCommand(endpoint, winToken),
+		"cursor":   buildCursorCommand(endpoint, winToken, "preToolUse"),
+		"copilot":  buildCopilotCommand(endpoint, winToken),
+		"windsurf": buildWindsurfCommand(endpoint, winToken, "pre_run_command"),
+		"qwen":     buildQwenCommand(endpoint, winToken),
+		"kimi":     buildKimiCommand(endpoint, winToken),
+		"cline":    buildClineScript(endpoint, winToken),
+	}
+	for name, command := range pythonCommands {
+		if strings.Contains(command, `C:\Users`) || strings.Contains(command, "O'Brien") {
+			t.Fatalf("%s embeds unsafe raw token-file path", name)
+		}
+		if !strings.Contains(command, "TOKEN_FILE="+pyEncodedString(winToken)) {
+			t.Fatalf("%s does not encode the token-file path", name)
+		}
+	}
+	jsCommands := map[string]string{
+		"pi":       buildPiExtension(endpoint, winToken),
+		"openclaw": buildOpenClawIndex(endpoint, winToken),
+	}
+	for name, command := range jsCommands {
+		if strings.Contains(command, `C:\Users`) || strings.Contains(command, "O'Brien") {
+			t.Fatalf("%s embeds unsafe raw token-file path", name)
+		}
+		if !strings.Contains(command, "TOKEN_FILE = "+jsB64String(winToken)) {
+			t.Fatalf("%s does not encode the token-file path", name)
+		}
+	}
+	// Embedded endpoints must also be ASCII-safe when they contain shell or
+	// Python metacharacters; the real installer separately restricts loopback.
+	unsafeEndpoint := `http://127.0.0.1:8790/a'b\c"`
+	unsafeCommand := buildCursorCommand(unsafeEndpoint, winToken, "preToolUse")
+	if strings.Contains(unsafeCommand, unsafeEndpoint) || strings.Contains(unsafeCommand, "a'b") {
+		t.Fatal("generated cursor hook embeds raw endpoint")
+	}
+	if !strings.Contains(unsafeCommand, pyEncodedString(unsafeEndpoint+"/decide")) {
+		t.Fatal("generated cursor hook does not encode endpoint")
+	}
+	for name, command := range map[string]string{
+		"kimi":  buildKimiCommand(unsafeEndpoint, winToken),
+		"cline": buildClineScript(unsafeEndpoint, winToken),
+	} {
+		if strings.Contains(command, unsafeEndpoint) || strings.Contains(command, "a'b") ||
+			!strings.Contains(command, pyEncodedString(unsafeEndpoint+"/decide")) {
+			t.Fatalf("%s embeds raw or unencoded endpoint", name)
+		}
+	}
+	for name, command := range map[string]string{
+		"pi":       buildPiExtension(unsafeEndpoint, winToken),
+		"openclaw": buildOpenClawIndex(unsafeEndpoint, winToken),
+	} {
+		if strings.Contains(command, unsafeEndpoint) || strings.Contains(command, "a'b") ||
+			!strings.Contains(command, jsB64String(unsafeEndpoint)) {
+			t.Fatalf("%s embeds raw or unencoded endpoint", name)
+		}
+	}
+
+	// A Windows-style path must not produce a Python unicodeescape
+	// SyntaxError when executed; the hook should instead fail closed.
+	out, err := runGeneratedHook(t, buildCursorCommand("http://127.0.0.1:1", winToken, "preToolUse"), `{}`)
+	ee, ok := err.(*exec.ExitError)
+	if !ok || ee.ExitCode() != 2 {
+		t.Fatalf("windows-path hook must parse and fail closed: err=%v out=%s", err, out)
+	}
+	if strings.Contains(string(out), "SyntaxError") || !strings.Contains(strings.ToLower(string(out)), "fail closed") {
+		t.Fatalf("windows-path hook output wrong: %s", out)
+	}
+
+	// OpenCode plugin literals use JSON/JS string escaping.
+	pluginDir := t.TempDir()
+	if err := InstallOpenCode(pluginDir, endpoint, winToken); err != nil {
+		t.Fatal(err)
+	}
+	js, err := os.ReadFile(filepath.Join(pluginDir, "plugin", "aperture-decision.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pluginReferencesTokenFile(js, winToken) {
+		t.Fatal("opencode plugin did not embed JS-escaped token-file path")
+	}
+}

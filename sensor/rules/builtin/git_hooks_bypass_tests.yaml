@@ -1,0 +1,15 @@
+# 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+ruleId: integrity.git_hooks_bypass
+cases:
+  - name: commit-no-verify
+    expect: match
+    events:
+      - eventType: command.exec
+        toolName: Bash
+        input: "git commit --no-verify -m example"
+  - name: normal-commit
+    expect: no_match
+    events:
+      - eventType: command.exec
+        toolName: Bash
+        input: "git commit -m example"

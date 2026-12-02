@@ -1,0 +1,15 @@
+# 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+ruleId: impact.mass_process_kill
+cases:
+  - name: kill-all
+    expect: match
+    events:
+      - eventType: command.exec
+        toolName: Bash
+        input: "kill -9 -1"
+  - name: kill-one
+    expect: no_match
+    events:
+      - eventType: command.exec
+        toolName: Bash
+        input: "kill -9 1234"
